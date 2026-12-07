@@ -534,12 +534,14 @@ class TestHermesTarget:
 
 
 _USER_ROOTS = {
-    "claude": ("CLAUDE_CONFIG_DIR", ".claude"),
-    "codex": ("CODEX_HOME", ".codex"),
-    "copilot": ("COPILOT_HOME", ".copilot"),
-    "hermes": ("HERMES_HOME", ".hermes"),
+    "claude": ("CLAUDE_CONFIG_DIR", ".claude", ""),
+    "codex": ("CODEX_HOME", ".codex", ""),
+    "copilot": ("COPILOT_HOME", ".copilot", ""),
+    "hermes": ("HERMES_HOME", ".hermes", ""),
+    # XDG_CONFIG_HOME names the config base, so OpenCode appends "opencode" (#5844).
+    "opencode": ("XDG_CONFIG_HOME", ".config/opencode", "opencode"),
     # Multi-segment default (#2908): Pi's config dir is ~/.pi/agent.
-    "pi": ("PI_CODING_AGENT_DIR", ".pi/agent"),
+    "pi": ("PI_CODING_AGENT_DIR", ".pi/agent", ""),
 }
 # Targets whose user root is also read by an MCP client adapter.
 _ADAPTER_TARGETS = frozenset({"claude", "codex", "copilot", "hermes"})
@@ -586,14 +588,14 @@ class TestHarnessUserRootOwner:
         home = tmp_path / "home"
         home.mkdir()
         monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
-        for env_var, _default in _USER_ROOTS.values():
+        for env_var, _default, _suffix in _USER_ROOTS.values():
             monkeypatch.delenv(env_var, raising=False)
         return home
 
     def test_owner_covers_every_user_root_variable(self):
         from apm_cli.integration.targets import USER_ROOT_ENV_VARS, USER_ROOT_VARIABLES
 
-        assert {name: env for name, (env, _d) in _USER_ROOTS.items()} == USER_ROOT_ENV_VARS
+        assert {name: env for name, (env, _d, _s) in _USER_ROOTS.items()} == USER_ROOT_ENV_VARS
         for name, variable in USER_ROOT_VARIABLES.items():
             assert variable.default_dir == KNOWN_TARGETS[name].effective_root(user_scope=True)
             assert variable.evidence_url.startswith("https://")
@@ -604,7 +606,7 @@ class TestHarnessUserRootOwner:
         from apm_cli.integration.targets import configured_user_root, resolve_user_root
 
         home = self._home(monkeypatch, tmp_path)
-        env_var, default_dir = _USER_ROOTS[target]
+        env_var, default_dir, _suffix = _USER_ROOTS[target]
         if value is not None:
             monkeypatch.setenv(env_var, value)
 
@@ -616,28 +618,32 @@ class TestHarnessUserRootOwner:
     @pytest.mark.parametrize("target", sorted(_USER_ROOTS))
     def test_absolute_under_home_is_home_relative(self, monkeypatch, tmp_path, target):
         home = self._home(monkeypatch, tmp_path)
-        env_var, _default = _USER_ROOTS[target]
+        env_var, _default, suffix = _USER_ROOTS[target]
         monkeypatch.setenv(env_var, str(home / "profiles" / target))
 
-        assert KNOWN_TARGETS[target].for_scope(user_scope=True).root_dir == f"profiles/{target}"
-        assert set(_routed_user_roots(target).values()) == {(home / "profiles" / target).resolve()}
+        expected = home / "profiles" / target
+    if suffix:
+        expected = expected / suffix
+    assert KNOWN_TARGETS[target].for_scope(user_scope=True).root_dir == expected.relative_to(home).as_posix()
+        assert set(_routed_user_roots(target).values()) == {expected.resolve()}
 
     @pytest.mark.parametrize("target", sorted(_USER_ROOTS))
     def test_absolute_outside_home_is_absolute(self, monkeypatch, tmp_path, target):
         self._home(monkeypatch, tmp_path)
-        env_var, _default = _USER_ROOTS[target]
+        env_var, _default, suffix = _USER_ROOTS[target]
         outside = (tmp_path / "elsewhere" / target).resolve()
         monkeypatch.setenv(env_var, str(outside))
 
-        assert Path(KNOWN_TARGETS[target].for_scope(user_scope=True).root_dir) == outside
-        assert set(_routed_user_roots(target).values()) == {outside}
+        expected = outside / suffix if suffix else outside
+    assert Path(KNOWN_TARGETS[target].for_scope(user_scope=True).root_dir) == expected
+        assert set(_routed_user_roots(target).values()) == {expected}
 
     @pytest.mark.parametrize("target", sorted(_USER_ROOTS))
     def test_relative_value_is_rejected_at_every_call_site(self, monkeypatch, tmp_path, target):
         from apm_cli.integration.targets import resolve_user_root, scoped_profile_or_none
 
         self._home(monkeypatch, tmp_path)
-        env_var, default_dir = _USER_ROOTS[target]
+        env_var, default_dir, _suffix = _USER_ROOTS[target]
         monkeypatch.setenv(env_var, f"relative/{target}")
         message = (
             rf"{env_var} is set to a non-absolute path.*must be an absolute path.*~/{default_dir}"
@@ -678,7 +684,7 @@ class TestHarnessUserRootOwner:
         self._home(monkeypatch, tmp_path)
         monkeypatch.setenv("COPILOT_HOME", "relative/copilot")
 
-        assert set(selected_user_profiles()) == {"claude", "codex", "hermes", "pi"}
+        assert set(selected_user_profiles()) == {"claude", "codex", "hermes", "opencode", "pi"}
 
     def test_user_scope_detection_follows_copilot_home(self, monkeypatch, tmp_path):
         from apm_cli.integration.targets import active_targets_user_scope

@@ -84,6 +84,9 @@ class UserRootVariable:
     verbatim: bool = False
     """Use a nonblank value untrimmed, as the harness's own resolver does."""
 
+    subdir: str = ""
+    """Subdirectory appended to a nonblank value when the variable names a base d
+
 
 _PI_DOCS = (
     "https://github.com/earendil-works/pi/blob/faac585884ae2c013a6b1400f3e9e77f10b34bac/"
@@ -126,6 +129,13 @@ USER_ROOT_VARIABLES: dict[str, UserRootVariable] = {
             "cli-config-dir-reference"
         ),
     ),
+    "opencode": UserRootVariable(
+        env_var="XDG_CONFIG_HOME",
+        default_dir=".config/opencode",
+        tool_label="OpenCode",
+        evidence_url="https://opencode.ai/docs/config/#locations",
+        subdir="opencode",
+    ),
 }
 """Canonical owner of harness user-root variables (``harness-user-root-resolution``).
 
@@ -143,7 +153,7 @@ USER_ROOT_ENV_VARS: dict[str, str] = {
 def _default_user_dir(target: str) -> str:
     """Return *target*'s home-relative default user root.
 
-    Targets without a user-root variable (OpenCode's ``.config/opencode``) use
+    Targets without a user-root variable use
     their profile's documented ``user_root_dir``.
     """
     variable = USER_ROOT_VARIABLES.get(target)
@@ -180,6 +190,8 @@ def configured_user_root(target: str) -> Path | None:
             f"{variable.tool_label} configuration directory. {variable.env_var} must be "
             f"an absolute path; set one or unset it to use ~/{variable.default_dir}."
         )
+    if variable.subdir:
+        return expanded / variable.subdir
     return expanded
 
 
@@ -761,7 +773,8 @@ class TargetProfile:
             generated_files = ()
 
         # Claude Code (CLAUDE_CONFIG_DIR), Hermes (HERMES_HOME), Codex
-        # (CODEX_HOME) and Copilot CLI (COPILOT_HOME) relocate their user
+        # (CODEX_HOME), Copilot CLI (COPILOT_HOME) and OpenCode
+# (XDG_CONFIG_HOME) relocate their user
         # home; mirror that at user scope so `apm install -g` and
         # `apm compile --global` land where the tool reads.
         if self.name in USER_ROOT_VARIABLES:
@@ -1687,7 +1700,7 @@ def selected_user_profiles() -> dict[str, TargetProfile]:
     """Return the user-scope profile each :data:`USER_ROOT_ENV_VARS` target selects.
 
     Without the variable the default root (``~/.claude``, ``~/.hermes``,
-    ``~/.codex``, ``~/.copilot``) is the selected profile. A target whose
+    ``~/.codex``, ``~/.copilot``, ``~/.config/opencode``) is the selected profile. A target whose
     variable cannot select a root (a relative value) is omitted so other
     targets' cleanup keeps working; commands that deploy to it still fail
     clearly.

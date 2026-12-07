@@ -20,6 +20,7 @@ import re
 
 import pytest
 
+from apm_cli.integration.targets import USER_ROOT_VARIABLES
 from tests.lifecycle.scenarios._kit import (
     Scenario,
     assert_changes,
@@ -310,6 +311,48 @@ def test_a_converged_user_scope_install_works_offline(lifecycle_world) -> None:
     scenario.finish()
 
 
+# -- OpenCode XDG_CONFIG_HOME ------------------------------------------------------
+_OPENCODE_SKILL = "skills/p-skill/SKILL.md"
+
+
+@pytest.mark.parametrize("xdg", ("set", "unset", "empty"))
+def test_opencode_user_scope_install_respects_xdg_config_home(lifecycle_world, xdg) -> None:
+    """OpenCode user-scope install honours XDG_CONFIG_HOME (#5844).
+
+    With XDG_CONFIG_HOME set, install -g -t opencode writes the skill under
+    $XDG_CONFIG_HOME/opencode and uninstall removes it from that same root;
+    with XDG_CONFIG_HOME unset or empty it keeps ~/.config/opencode.
+    """
+    home = lifecycle_world.home
+    xdg_dir = home / "xdg-config-home"
+    xdg_dir.mkdir()
+    env_var = USER_ROOT_VARIABLES["opencode"].env_var
+    if xdg == "set":
+        lifecycle_world.env[env_var] = str(xdg_dir)
+    elif xdg == "empty":
+        lifecycle_world.env[env_var] = ""
+    else:
+        lifecycle_world.env.pop(env_var, None)
+    expected_root = xdg_dir / "opencode" if xdg == "set" else home / ".config" / "opencode"
+    skill = expected_root / _OPENCODE_SKILL
+    default_skill = home / ".config" / "opencode" / _OPENCODE_SKILL
+    scenario = _user(lifecycle_world, "p-skill", targets=("opencode",))
+    step = scenario.run(
+        "install p-skill",
+        credit=[{**_FIRST, "OP": "install", "PRIM": "skill"}],
+    )
+    scenario.assert_deployed()
+    assert skill.is_file(), f"p-skill is not under {expected_root}: {step.output}"
+    if xdg == "set":
+        assert not default_skill.exists(), (
+            "install wrote under ~/.config/opencode despite XDG_CONFIG_HOME: "
+            f"{step.output}"
+        )
+    scenario.run("uninstall p-skill", credit=[{**_USER, "OP": "uninstall"}])
+    assert not skill.exists(), f"uninstall left {skill}"
+    scenario.finish()
+
+
 # -- deployed states -------------------------------------------------------------------
 
 _USER_SKILL = "---\nname: p-skill\ndescription: The user's own p-skill.\n---\n\nMine.\n"
@@ -385,6 +428,13 @@ CREDITS = credits(
         "test_a_converged_user_scope_install_works_offline": [
             {**_USER, "NET": "offline", "DEPLOYED": "clean"}
         ],
+    **{
+        f"test_opencode_user_scope_install_respects_xdg_config_home[{xdg}]": [
+            {**_FIRST, "OP": "install", "PRIM": "skill"},
+            {**_USER, "OP": "uninstall"},
+        ]
+        for xdg in ("set", "unset", "empty")
+    },
         **{
             f"test_install_keeps_the_users_skill_under_home[{deployed}]": [
                 {**_USER, "DEPLOYED": deployed}
